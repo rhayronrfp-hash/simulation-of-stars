@@ -27,5 +27,6 @@ A star simulator developed in C++ and OpenGL, focused on the visual and computat
   <tr><td>Ctrl</td><td>Increase movement speed</td></tr>
   <tr><td>Mouse</td><td>Look around</td></tr>
   <tr><td>Scroll</td><td>Adjust movement speed</td></tr>
+  <tr><td>Tab</td><td>Toggle between camera and interface control</td></tr>
   <tr><td>Esc</td><td>Close the simulator</td></tr>
 </table>

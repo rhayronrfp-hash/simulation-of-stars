@@ -686,6 +686,10 @@ int main(int argc, char** argv) {
     ImGui_ImplGlfw_InitForOpenGL(window, true);
     ImGui_ImplOpenGL3_Init("#version 330");
     bool tabWas = false;
+    int language = 0;
+    auto tr = [&language](const char* pt, const char* en) -> const char* {
+        return language == 1 ? en : pt;
+    };
 
     while (!glfwWindowShouldClose(window)) {
         glfwPollEvents();
@@ -707,90 +711,92 @@ int main(int argc, char** argv) {
         ImGui_ImplGlfw_NewFrame();
         ImGui::NewFrame();
         ImGui::SetNextWindowPos(ImVec2(10.0f, ImGui::GetIO().DisplaySize.y - 10.0f), ImGuiCond_Always, ImVec2(0.0f, 1.0f));
-        ImGui::Begin("Controles", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove);
-        ImGui::TextDisabled("TAB: liberar/prender o mouse");
+        ImGui::Begin(tr("Controles###Controles", "Controls###Controles"), nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove);
+        const char* languages[] = {"Portugues (Brasil)", "English"};
+        ImGui::Combo(tr("Idioma###language", "Language###language"), &language, languages, 2);
+        ImGui::TextDisabled(tr("TAB: liberar/prender o mouse", "TAB: toggle mouse capture"));
  // sa e spin so valem na horaa de soltar o slider (reiniciam o disco).
-              ImGui::SliderFloat("Massa", &uiMass, 0.5f, 3.0f, "%.3f", ImGuiSliderFlags_NoInput);
+              ImGui::SliderFloat(tr("Massa###Massa", "Mass###Massa"), &uiMass, 0.5f, 3.0f, "%.3f", ImGuiSliderFlags_NoInput);
         bool applyDisk = ImGui::IsItemDeactivatedAfterEdit();
 
-        ImGui::SliderFloat("Spin", &dimensionlessSpin, 0.0f, 0.99f, "%.3f", ImGuiSliderFlags_NoInput);
+        ImGui::SliderFloat(tr("Spin###Spin", "Spin###Spin"), &dimensionlessSpin, 0.0f, 0.99f, "%.3f", ImGuiSliderFlags_NoInput);
         applyDisk |= ImGui::IsItemDeactivatedAfterEdit();
 
-        if (stellarStage == 2) ImGui::SliderInt("Particulas orbitais", &activeN, 0, N, "%d", ImGuiSliderFlags_NoInput);
+        if (stellarStage == 2) ImGui::SliderInt(tr("Particulas orbitais###Particulas orbitais", "Orbital particles###Particulas orbitais"), &activeN, 0, N, "%d", ImGuiSliderFlags_NoInput);
         else {
             if (stellarStage == 1) ImGui::BeginDisabled();
-            ImGui::SliderInt("Particulas estelares (SPH 3D)", &stellarParticles, 16, 512, "%d", ImGuiSliderFlags_NoInput);
+            ImGui::SliderInt(tr("Particulas estelares (SPH 3D)###Particulas estelares (SPH 3D)", "Stellar particles (3D SPH)###Particulas estelares (SPH 3D)"), &stellarParticles, 16, 512, "%d", ImGuiSliderFlags_NoInput);
             if (stellarStage == 1) ImGui::EndDisabled();
-            if(stellarStage==0){ ImGui::SliderScalar("Campo inicial (T)", ImGuiDataType_Double, &hydro.field, &minField, &maxField, "%.3g", ImGuiSliderFlags_NoInput); ImGui::SliderScalar("Turbulencia inicial", ImGuiDataType_Double, &hydro.turbulence, &minTurb, &maxTurb, "%.2f", ImGuiSliderFlags_NoInput); }
+            if(stellarStage==0){ ImGui::SliderScalar(tr("Campo inicial (T)###Campo inicial (T)", "Initial magnetic field (T)###Campo inicial (T)"), ImGuiDataType_Double, &hydro.field, &minField, &maxField, "%.3g", ImGuiSliderFlags_NoInput); ImGui::SliderScalar(tr("Turbulencia inicial###Turbulencia inicial", "Initial turbulence###Turbulencia inicial"), ImGuiDataType_Double, &hydro.turbulence, &minTurb, &maxTurb, "%.2f", ImGuiSliderFlags_NoInput); }
         }
-        ImGui::SliderInt("Poeira", &activeDust, 0, DUST_COUNT, "%d", ImGuiSliderFlags_NoInput);
-        ImGui::SliderFloat("Velocidade", &timeScale, 0.0f, 3.0f, "%.3f", ImGuiSliderFlags_NoInput);
-        ImGui::SliderFloat("Bloom", &bloomStrength, 0.0f, 3.0f, "%.3f", ImGuiSliderFlags_NoInput);
+        ImGui::SliderInt(tr("Poeira###Poeira", "Dust###Poeira"), &activeDust, 0, DUST_COUNT, "%d", ImGuiSliderFlags_NoInput);
+        ImGui::SliderFloat(tr("Velocidade###Velocidade", "Speed###Velocidade"), &timeScale, 0.0f, 3.0f, "%.3f", ImGuiSliderFlags_NoInput);
+        ImGui::SliderFloat(tr("Bloom###Bloom", "Bloom###Bloom"), &bloomStrength, 0.0f, 3.0f, "%.3f", ImGuiSliderFlags_NoInput);
         ImGui::Separator();
-        ImGui::Text("Evolucao estelar");
-        const char* stages[] = {"Estrela", "Supernova", "Buraco negro", "Ana branca", "Estrela de neutrons", "Colapso gravitacional", "Formacao da estrela de neutrons", "Nebulosa", "Protoestrela", "Gigante vermelha", "Supergigante", "Nebulosa planetaria"};
-        ImGui::Text("Estado: %s", stages[stellarStage]);
-        ImGui::Checkbox("Evolucao automatica", &autoLife);
+        ImGui::Text(tr("Evolucao estelar", "Stellar evolution"));
+        const char* stages[] = {tr("Estrela", "Main-sequence star"), tr("Supernova", "Supernova"), tr("Buraco negro", "Black hole"), tr("Ana branca", "White dwarf"), tr("Estrela de neutrons", "Neutron star"), tr("Colapso gravitacional", "Gravitational collapse"), tr("Formacao da estrela de neutrons", "Neutron star formation"), tr("Nebulosa", "Nebula"), tr("Protoestrela", "Protostar"), tr("Gigante vermelha", "Red giant"), tr("Supergigante", "Supergiant"), tr("Nebulosa planetaria", "Planetary nebula")};
+        ImGui::Text(tr("Estado: %s", "Stage: %s"), stages[stellarStage]);
+        ImGui::Checkbox(tr("Evolucao automatica###Evolucao automatica", "Automatic evolution###Evolucao automatica"), &autoLife);
         if (stellarStage == 0 || stellarStage >= 7) {
             float duration = stellarStage == 0 ? 30.0f : stellarStage == 7 ? 8.0f : stellarStage == 8 ? 8.0f : stellarStage == 11 ? 12.0f : 10.0f;
             ImGui::ProgressBar(std::clamp(lifeAge/duration,0.0f,1.0f));
-            if (ImGui::Button("Avancar etapa")) lifeAge = duration;
+            if (ImGui::Button(tr("Avancar etapa###Avancar etapa", "Advance stage###Avancar etapa"))) lifeAge = duration;
         }
         if (stellarStage == 7) {
-            ImGui::SliderFloat("Massa inicial (Sol)", &stellarMass, 0.1f, 100.0f, "%.2f", ImGuiSliderFlags_NoInput);
-            ImGui::SliderFloat("Massa final do nucleo (Sol)", &coreMass, 0.1f, stellarMass, "%.2f", ImGuiSliderFlags_NoInput);
+            ImGui::SliderFloat(tr("Massa inicial (Sol)###Massa inicial (Sol)", "Initial mass (solar masses)###Massa inicial (Sol)"), &stellarMass, 0.1f, 100.0f, "%.2f", ImGuiSliderFlags_NoInput);
+            ImGui::SliderFloat(tr("Massa final do nucleo (Sol)###Massa final do nucleo (Sol)", "Final core mass (solar masses)###Massa final do nucleo (Sol)"), &coreMass, 0.1f, stellarMass, "%.2f", ImGuiSliderFlags_NoInput);
             coreMass = std::min(coreMass,stellarMass);
         }
         if (stellarStage == 1 && supernova.active) {
-            ImGui::Text("Hidro: %.2f s | Energia nuclear: %.2e J", hydro.elapsed, hydro.nuclearEnergy);
-            ImGui::Text("Idade: %.1f dias | Ejecta: %.2f Sol", supernova.days, supernova.ejectaMass);
-            ImGui::Text("Luminosidade: %.2e W", supernova.luminosity);
+            ImGui::Text(tr("Hidro: %.2f s | Energia nuclear: %.2e J", "Hydro: %.2f s | Nuclear energy: %.2e J"), hydro.elapsed, hydro.nuclearEnergy);
+            ImGui::Text(tr("Idade: %.1f dias | Ejecta: %.2f Sol", "Age: %.1f days | Ejecta: %.2f solar masses"), supernova.days, supernova.ejectaMass);
+            ImGui::Text(tr("Luminosidade: %.2e W", "Luminosity: %.2e W"), supernova.luminosity);
         }
         if (stellarStage != 2) {
-            ImGui::Separator(); ImGui::Text("Composicao e plasma");
+            ImGui::Separator(); ImGui::Text(tr("Composicao e plasma", "Composition and plasma"));
             if (stellarStage == 1 || (stellarStage == 5 && collapseFromExplosion)) {
-                for(int i=0;i<Supernova::Count;++i){double m=0;for(const auto& c:hydro.cells)m+=hydro.dm*c.x[i]/StellarHydro::ms;ImGui::Text("%s: %.3f Sol",Supernova::names[i],m);}
+                for(int i=0;i<Supernova::Count;++i){double m=0;for(const auto& c:hydro.cells)m+=hydro.dm*c.x[i]/StellarHydro::ms;ImGui::Text(tr("%s: %.3f Sol", "%s: %.3f solar masses"),Supernova::names[i],m);}
                 double B=0,rho=0,T=0;for(const auto& c:hydro.cells){B+=c.B.norm();rho+=c.rho;T+=c.T;}double n=std::max(1.0,double(hydro.cells.size()));
-                ImGui::Text("Campo B medio: %.3e T | Densidade: %.3e kg/m3",B/n,rho/n);
-                ImGui::Text("Temperatura plasma: %.3e K",T/n);
+                ImGui::Text(tr("Campo B medio: %.3e T | Densidade: %.3e kg/m3", "Mean B field: %.3e T | Density: %.3e kg/m3"),B/n,rho/n);
+                ImGui::Text(tr("Temperatura plasma: %.3e K", "Plasma temperature: %.3e K"),T/n);
             } else if(stellarStage==4 || stellarStage==5 || stellarStage==6) {
-                ImGui::TextUnformatted("Materia nuclear densa; composicao nao resolvida.");
+                ImGui::TextUnformatted(tr("Materia nuclear densa; composicao nao resolvida.", "Dense nuclear matter; composition unresolved."));
             } else if(stellarStage==3) {
-                ImGui::TextUnformatted("Modelo aproximado: carbono e oxigenio; eletrons degenerados.");
+                ImGui::TextUnformatted(tr("Modelo aproximado: carbono e oxigenio; eletrons degenerados.", "Approximate model: carbon and oxygen; degenerate electrons."));
             } else {
-                ImGui::Text("H: %.3f Sol | He: %.3f Sol",stellarMass*.70f,stellarMass*.28f);
-                ImGui::Text("Metais: %.3f Sol (composicao inicial estimada)",stellarMass*.02f);
-                ImGui::Text("Temperatura superficial: %.0f K",stellarTemperature);
+                ImGui::Text(tr("H: %.3f Sol | He: %.3f Sol", "H: %.3f solar masses | He: %.3f solar masses"),stellarMass*.70f,stellarMass*.28f);
+                ImGui::Text(tr("Metais: %.3f Sol (composicao inicial estimada)", "Metals: %.3f solar masses (estimated initial composition)"),stellarMass*.02f);
+                ImGui::Text(tr("Temperatura superficial: %.0f K", "Surface temperature: %.0f K"),stellarTemperature);
             }
         }
         if (stellarStage == 6) ImGui::ProgressBar(std::clamp(neutronAge/5.0f,0.0f,1.0f));
         if (stellarStage == 4 || stellarStage == 6) {
-            ImGui::Text("Raio final ilustrativo: 12 km");
-            ImGui::Text("Neutrinos: emissao inicial, invisivel em luz optica");
-            ImGui::Checkbox("Feixes de pulsar (falsa cor)", &pulsarBeams);
-            ImGui::SliderFloat("Rotacao visual (Hz)", &pulsarRate, 0.1f, 3.0f, "%.2f", ImGuiSliderFlags_NoInput);
-            ImGui::SliderFloat("Inclinacao magnetica (graus)", &pulsarTilt, 0.0f, 90.0f, "%.1f", ImGuiSliderFlags_NoInput);
-            ImGui::SliderFloat("Abertura do feixe (graus)", &pulsarOpening, 3.0f, 25.0f, "%.1f", ImGuiSliderFlags_NoInput);
-            ImGui::SliderFloat("Intensidade visual", &pulsarIntensity, 0.0f, 8.0f, "%.2f", ImGuiSliderFlags_NoInput);
+            ImGui::Text(tr("Raio final ilustrativo: 12 km", "Illustrative final radius: 12 km"));
+            ImGui::Text(tr("Neutrinos: emissao inicial, invisivel em luz optica", "Neutrinos: initial emission, invisible in optical light"));
+            ImGui::Checkbox(tr("Feixes de pulsar (falsa cor)###Feixes de pulsar (falsa cor)", "Pulsar beams (false color)###Feixes de pulsar (falsa cor)"), &pulsarBeams);
+            ImGui::SliderFloat(tr("Rotacao visual (Hz)###Rotacao visual (Hz)", "Visual rotation (Hz)###Rotacao visual (Hz)"), &pulsarRate, 0.1f, 3.0f, "%.2f", ImGuiSliderFlags_NoInput);
+            ImGui::SliderFloat(tr("Inclinacao magnetica (graus)###Inclinacao magnetica (graus)", "Magnetic tilt (degrees)###Inclinacao magnetica (graus)"), &pulsarTilt, 0.0f, 90.0f, "%.1f", ImGuiSliderFlags_NoInput);
+            ImGui::SliderFloat(tr("Abertura do feixe (graus)###Abertura do feixe (graus)", "Beam opening (degrees)###Abertura do feixe (graus)"), &pulsarOpening, 3.0f, 25.0f, "%.1f", ImGuiSliderFlags_NoInput);
+            ImGui::SliderFloat(tr("Intensidade visual###Intensidade visual", "Visual intensity###Intensidade visual"), &pulsarIntensity, 0.0f, 8.0f, "%.2f", ImGuiSliderFlags_NoInput);
         }
-        if (stellarStage == 2) ImGui::Checkbox("Materia em acrecao (opcional)", &accretionDisk);
+        if (stellarStage == 2) ImGui::Checkbox(tr("Materia em acrecao (opcional)###Materia em acrecao (opcional)", "Accreting matter (optional)###Materia em acrecao (opcional)"), &accretionDisk);
         if (stellarStage == 5) ImGui::ProgressBar(std::clamp(collapseAge/6.0f,0.0f,1.0f));
         if (stellarStage == 0) {
-            ImGui::SliderFloat("Massa estelar (Sol)", &stellarMass, 0.1f, 100.0f, "%.2f", ImGuiSliderFlags_NoInput);
-            ImGui::SliderFloat("Raio estelar (Sol)", &stellarRadius, 0.0000001f, 1000.0f, "%.8f", ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_NoInput);
-            ImGui::SliderFloat("Temperatura (K)", &stellarTemperature, 2000.0f, 50000.0f, "%.0f", ImGuiSliderFlags_NoInput);
-            ImGui::SliderFloat("Massa do nucleo (Sol)", &coreMass, 0.1f, stellarMass, "%.2f", ImGuiSliderFlags_NoInput);
+            ImGui::SliderFloat(tr("Massa estelar (Sol)###Massa estelar (Sol)", "Stellar mass (solar masses)###Massa estelar (Sol)"), &stellarMass, 0.1f, 100.0f, "%.2f", ImGuiSliderFlags_NoInput);
+            ImGui::SliderFloat(tr("Raio estelar (Sol)###Raio estelar (Sol)", "Stellar radius (solar radii)###Raio estelar (Sol)"), &stellarRadius, 0.0000001f, 1000.0f, "%.8f", ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_NoInput);
+            ImGui::SliderFloat(tr("Temperatura (K)###Temperatura (K)", "Temperature (K)###Temperatura (K)"), &stellarTemperature, 2000.0f, 50000.0f, "%.0f", ImGuiSliderFlags_NoInput);
+            ImGui::SliderFloat(tr("Massa do nucleo (Sol)###Massa do nucleo (Sol)", "Core mass (solar masses)###Massa do nucleo (Sol)"), &coreMass, 0.1f, stellarMass, "%.2f", ImGuiSliderFlags_NoInput);
             coreMass = std::min(coreMass, stellarMass);
-            ImGui::Text("Raio Schwarzschild: %.3f km", 2.953f*stellarMass);
-            ImGui::Text("Luminosidade (Sol): %.3g", stellarRadius*stellarRadius*std::pow(stellarTemperature/5772.0f,4.0f));
-            if (ImGui::Button("Esgotar combustivel")) lifeAge = 30.0f;
+            ImGui::Text(tr("Raio Schwarzschild: %.3f km", "Schwarzschild radius: %.3f km"), 2.953f*stellarMass);
+            ImGui::Text(tr("Luminosidade (Sol): %.3g", "Luminosity (solar units): %.3g"), stellarRadius*stellarRadius*std::pow(stellarTemperature/5772.0f,4.0f));
+            if (ImGui::Button(tr("Esgotar combustivel###Esgotar combustivel", "Exhaust fuel###Esgotar combustivel"))) lifeAge = 30.0f;
         }
-        if (ImGui::Button("Reiniciar estrela")) {
+        if (ImGui::Button(tr("Reiniciar estrela###Reiniciar estrela", "Reset star###Reiniciar estrela"))) {
             supernova.active = false; neutronAge = 0; pulsarBeams = true; pulsarPhase = 0.0f; stellarStage = 7; lifeAge = 0; collapseAge = 0; explosionAge = 0; fuelExhausted = false;
             stellarMass = 15; stellarRadius = 6; stellarTemperature = 18000; coreMass = 1.8f;
         }
         ImGui::SameLine();
-        if (ImGui::Button("Demonstrar colapso") && stellarStage != 2 && stellarStage != 5) { beginCollapse(stellarStage == 1); uiMass = 1.0f; dimensionlessSpin = 0.0f; applyDisk = true; }
+        if (ImGui::Button(tr("Demonstrar colapso###Demonstrar colapso", "Demonstrate collapse###Demonstrar colapso")) && stellarStage != 2 && stellarStage != 5) { beginCollapse(stellarStage == 1); uiMass = 1.0f; dimensionlessSpin = 0.0f; applyDisk = true; }
         ImGui::End();
         if (autoLife && (stellarStage == 0 || stellarStage >= 7)) lifeAge += deltaTime*timeScale;
         if (stellarStage == 7 && lifeAge >= 8) { stellarStage=8; lifeAge=0; }

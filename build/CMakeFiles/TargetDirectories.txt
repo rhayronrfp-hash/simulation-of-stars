@@ -1,3 +1,0 @@
-C:/Users/ferna/Downloads/stars/build/CMakeFiles/stars.dir
-C:/Users/ferna/Downloads/stars/build/CMakeFiles/ALL_BUILD.dir
-C:/Users/ferna/Downloads/stars/build/CMakeFiles/ZERO_CHECK.dir

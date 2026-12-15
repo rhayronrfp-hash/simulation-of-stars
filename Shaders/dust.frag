@@ -17,7 +17,7 @@ void main() {
     float edge = 1.0 - smoothstep(0.52, 1.0, radius);
     float core = exp(-radius * radius * 5.0);
     float structure = 0.9 + 0.1 * sin(angle * 9.0 + intensity * 43.0) * sin(radius * 17.0 + intensity * 21.0);
-    vec3 orange = mix(vec3(0.58, 0.045, 0.003), vec3(1.0, 0.29, 0.025), intensity);
+    vec3 orange = mix(vec3(0.48, 0.065, 0.008), vec3(1.0, 0.52, 0.13), intensity);
     vec3 color = orange * edge * (0.35 + core * 0.65) * structure * intensity * 0.72;
     FragColor = vec4(color, edge * 0.8);
 }

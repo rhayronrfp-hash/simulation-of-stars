@@ -1,3 +1,5 @@
+#include "Supernova.hpp"
+#include "StellarHydro.hpp"
 #include <iostream>
 #include <algorithm>
 #include <vector>
@@ -16,6 +18,9 @@
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/type_ptr.hpp>
+#include <imgui.h>
+#include <imgui_impl_glfw.h>
+#include <imgui_impl_opengl3.h>
 
 class blackhole {
 private:
@@ -171,8 +176,11 @@ struct DustVertex {
     float isFixed;
 };
 
+static bool menuMode = false; // TAB alterna: true = mouse livre para o menu
+
 void scrollback(GLFWwindow* window, double xoffset, double yoffset) {
     (void)xoffset;
+    if (menuMode) return;
     Camera* cam = static_cast<Camera*>(glfwGetWindowUserPointer(window));
     if (cam) cam->processScroll(yoffset);
 }
@@ -182,6 +190,7 @@ static double lastMouseX = 0.0;
 static double lastMouseY = 0.0;
 
 void mouse_callback(GLFWwindow* window, double xpos, double ypos) {
+    if (menuMode) { firstMouse = true; return; }
     if (firstMouse) { lastMouseX = xpos; lastMouseY = ypos; firstMouse = false; }
     const double xoffset = xpos - lastMouseX;
     const double yoffset = lastMouseY - ypos;
@@ -444,14 +453,14 @@ GLuint createNovikovThorneFluxTexture(int count, float spin, float outerRadius) 
     return texture;
 }
 
-dustParticle spawnDustParticle(std::mt19937& rng, float innerRadius, float spin) {
+dustParticle spawnDustParticle(std::mt19937& rng, float innerRadius, float spin, float outerRadius) {
     std::uniform_real_distribution<float> radial(0.0f, 1.0f);
     std::uniform_real_distribution<float> angle(0.0f, 6.2831853f);
     std::normal_distribution<float> height(0.0f, 0.14f);
     std::uniform_real_distribution<float> size(1.0f, 2.8f);
     std::uniform_real_distribution<float> intensity(0.22f, 0.72f);
     std::uniform_real_distribution<float> aspect(1.15f, 2.1f);
-    const float radius = innerRadius + (20.0f - innerRadius) * std::pow(radial(rng), 1.3f);
+    const float radius = innerRadius + (outerRadius - innerRadius) * std::pow(radial(rng), 1.3f);
     const float clampedHeight = glm::clamp(height(rng), -0.45f, 0.45f);
     return dustParticle{
         radius,
@@ -464,18 +473,36 @@ dustParticle spawnDustParticle(std::mt19937& rng, float innerRadius, float spin)
     };
 }
 
-particle spawndiskpaerticule(int index, int total, float tiltDeg, std::mt19937& rng) {
-    std::uniform_real_distribution<float> radius(6.0f, 20.0f);
+particle spawndiskpaerticule(float tiltDeg, std::mt19937& rng, float M) {
+    std::uniform_real_distribution<float> radius(6.0f * M, 20.0f * M);
     std::uniform_real_distribution<float> angle(0.0f, 6.2831853f);
     const float r0   = radius(rng);
     const float phi0 = angle(rng);
-    const float L0   = r0 * std::sqrt(1.0f / std::max(r0 - 3.0f, 0.01f));
+    const float L0   = r0 * std::sqrt(M / std::max(r0 - 3.0f * M, 0.01f));
     return particle(1.0f, r0, phi0, 0.0f, L0, tiltDeg);
 }
 
 void framecallback(GLFWwindow* window, int width, int height) {
     (void)window;
     glViewport(0, 0, width, height);
+}
+
+// Aproximacao CIE 1931 por gaussianas, integrada sobre o espectro de Planck.
+glm::vec3 stellarColor(float temperature) {
+    double X=0, Y=0, Z=0;
+    auto g=[](double w,double m,double l,double r) {
+        double t=(w-m)*(w<m?l:r); return std::exp(-0.5*t*t);
+    };
+    for(int w=380;w<=780;w+=5) {
+        double b=std::pow(550.0/w,5)/std::expm1(1.438776877e7/(w*temperature));
+        X+=b*(1.056*g(w,599.8,.0264,.0323)+.362*g(w,442,.0624,.0374)-.065*g(w,501.1,.049,.0382));
+        Y+=b*(.821*g(w,568.8,.0213,.0247)+.286*g(w,530.9,.0613,.0322));
+        Z+=b*(1.217*g(w,437,.0845,.0278)+.681*g(w,459,.0385,.0725));
+    }
+    glm::vec3 rgb(std::max(0.0,3.2406*X-1.5372*Y-.4986*Z),
+                  std::max(0.0,-.9689*X+1.8758*Y+.0415*Z),
+                  std::max(0.0,.0557*X-.2040*Y+1.0570*Z));
+    return rgb/std::max({rgb.r,rgb.g,rgb.b,0.000001f});
 }
 
 int main(int argc, char** argv) {
@@ -503,38 +530,64 @@ int main(int argc, char** argv) {
     glEnable(GL_DEPTH_TEST);
     glfwSwapInterval(1);
 
-    const blackhole hole(1.0f, glm::vec3(0.0f, 0.0f, 0.0f));
+    blackhole hole(1.0f, glm::vec3(0.0f, 0.0f, 0.0f));
     const float diskTiltDegrees = 25.0f;
-    const float dimensionlessSpin = 0.85f;
-    const float kerrSpin = dimensionlessSpin * hole.getMass();
-    const float diskInnerRadius = kerrISCO(dimensionlessSpin) * hole.getMass();
-    const float diskOuterRadius = 20.0f * hole.getMass();
-    const int   N               = 900;
-    const int   DUST_COUNT      = 60000;
+    float dimensionlessSpin = 0.85f;
+    float kerrSpin = 0.0f, diskInnerRadius = 0.0f, diskOuterRadius = 0.0f; // preenchidos em rebuildDisk
+    const int   N               = 900;   // maximo de particulas (o menu escolhe quantas usar)
+    const int   DUST_COUNT      = 60000; // maximo de poeira
+    int   activeN = N, activeDust = DUST_COUNT;
+    float timeScale = 1.0f, bloomStrength = 1.25f, uiMass = hole.getMass();
+    // 0 estrela, 1 supernova, 2 buraco negro, 3 ana branca, 4 estrela de neutrons.
+    int stellarStage = 7, remnantStage = 4;
+    float lifeAge = 0.0f;
+    bool autoLife = true;
+    float initialRadius = 6.0f, initialTemperature = 18000.0f;
+    float neutronAge = 0.0f;
+    bool pulsarBeams = true;
+    float pulsarPhase = 0.0f, pulsarRate = 0.7f, pulsarTilt = 55.0f, pulsarOpening = 12.0f, pulsarIntensity = 2.0f;
+    float stellarMass = 15.0f, stellarRadius = 6.0f, stellarTemperature = 18000.0f;
+    float coreMass = 1.8f, explosionAge = 0.0f;
+    Supernova supernova;
+    StellarHydro hydro;
+    const double minField=0,maxField=100,minTurb=0,maxTurb=.3;
+    int stellarParticles = 128;
+    bool fuelExhausted = false;
+    float collapseAge = 0.0f, collapseStartRadius = 3.0f;
+    bool collapseFromExplosion = false;
+    bool accretionDisk = false;
+    float collapseTemperature = 18000.0f;
+    auto beginCollapse = [&](bool fromExplosion) {
+        collapseAge = 0.0f;
+        collapseFromExplosion = fromExplosion;
+        collapseStartRadius = fromExplosion ? 6.0f : 12.0f;
+        collapseTemperature = fromExplosion ? 50000.0f : stellarTemperature;
+        accretionDisk = false;
+        stellarStage = 5;
+    };
     std::mt19937 rng(42);
 
 //disco
-    std::vector<particle> particles;
-    particles.reserve(N);
-    for (int i = 0; i < N; ++i)
-        particles.push_back(spawndiskpaerticule(i, N, diskTiltDegrees, rng));
-    std::vector<dustParticle> dustParticles;
-    dustParticles.reserve(DUST_COUNT);
-    for (int i = 0; i < DUST_COUNT; ++i)
-        dustParticles.push_back(spawnDustParticle(rng, diskInnerRadius, kerrSpin));
+    std::vector<particle> particles(N);
     std::vector<DustVertex> dustVertices(DUST_COUNT + N);
-    for (int i = 0; i < DUST_COUNT; ++i) {
-        const dustParticle& dust = dustParticles[static_cast<std::size_t>(i)];
-        dustVertices[static_cast<std::size_t>(i)] = DustVertex{
-            dust.radius, dust.phi, dust.angularSpeed, dust.height,
-            dust.size, dust.intensity, dust.aspect, glm::vec3(0.0f), 0.0f
-        };}
-    for (int i = 0; i < N; ++i) {
-        const particle& p = particles[static_cast<std::size_t>(i)];
-        dustVertices[static_cast<std::size_t>(DUST_COUNT + i)] = DustVertex{
-            0.0f, p.phi, 0.0f, 0.0f, 3.0f, 0.95f, 1.8f,
-            p.getposition(hole.getposition()), 1.0f
-        };}
+    // Recalcula tudo que depende de massa/spin e reinicia o disco.
+    auto rebuildDisk = [&]() {
+        const float M = hole.getMass();
+        kerrSpin = dimensionlessSpin * M;
+        diskInnerRadius = kerrISCO(dimensionlessSpin) * M;
+        diskOuterRadius = 20.0f * M;
+        for (auto& p : particles) p = spawndiskpaerticule(diskTiltDegrees, rng, M);
+        for (int i = 0; i < DUST_COUNT; ++i) {
+            const dustParticle d = spawnDustParticle(rng, diskInnerRadius, kerrSpin, diskOuterRadius);
+            dustVertices[i] = DustVertex{d.radius, d.phi, d.angularSpeed, d.height, d.size, d.intensity, d.aspect, glm::vec3(0.0f), 0.0f};
+        }
+        for (int i = 0; i < N; ++i)
+            dustVertices[DUST_COUNT + i] = DustVertex{
+                0.0f, particles[i].phi, 0.0f, 0.0f, 3.0f, 0.95f, 1.8f,
+                particles[i].getposition(hole.getposition()), 1.0f
+            };
+    };
+    rebuildDisk();
 
 
     Camera camera(glm::vec3(0.0f, 5.0f, 25.0f));
@@ -619,15 +672,20 @@ int main(int argc, char** argv) {
         glfwDestroyWindow(window); glfwTerminate(); return -1;
     }
     glEnable(GL_PROGRAM_POINT_SIZE);
-    const float schwarzschildRadius = hole.scharwazis();
     const float kerrHorizonRadius = hole.getMass() + std::sqrt(hole.getMass() * hole.getMass() - kerrSpin * kerrSpin);
     std::cout<<"OpenGL: "<< reinterpret_cast<const char*>(glGetString(GL_VERSION)) << '\n';
     std::cout<<"Spin: "<<dimensionlessSpin<<" | Horizonte Kerr: "<<kerrHorizonRadius<<" | ISCO: "<<diskInnerRadius<<'\n';
     double lastFrame    = glfwGetTime();
     float dustSimulationTime = 0.0f;
-    int    diskIndex     = 0;  
     glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+
+    // Depois dos callbacks da janela, para o ImGui encadear com eles.
+    IMGUI_CHECKVERSION();
+    ImGui::CreateContext();
+    ImGui_ImplGlfw_InitForOpenGL(window, true);
+    ImGui_ImplOpenGL3_Init("#version 330");
+    bool tabWas = false;
 
     while (!glfwWindowShouldClose(window)) {
         glfwPollEvents();
@@ -637,18 +695,189 @@ int main(int argc, char** argv) {
         float deltaTime = static_cast<float>(currentFrame - lastFrame);
         lastFrame = currentFrame;
         if (deltaTime > 0.1f) deltaTime = 0.1f;
-        dustSimulationTime += deltaTime;
-        camera.processKeyboard(window, deltaTime);
-        for (auto& p : particles)
-            if (p.r > schwarzschildRadius)
-                p.update(deltaTime * 100.0f, hole.getMass(), schwarzschildRadius);
-        for (auto& p : particles) {
-            if (p.r <= schwarzschildRadius || !std::isfinite(p.r)) {
-                p = spawndiskpaerticule(diskIndex % N, N, diskTiltDegrees, rng);
-                diskIndex++;
+        const bool tab = glfwGetKey(window, GLFW_KEY_TAB) == GLFW_PRESS;
+        if (tab && !tabWas) {
+            menuMode = !menuMode;
+            glfwSetInputMode(window, GLFW_CURSOR, menuMode ? GLFW_CURSOR_NORMAL : GLFW_CURSOR_DISABLED);
+        }
+        tabWas = tab;
+
+//Menu 
+        ImGui_ImplOpenGL3_NewFrame();
+        ImGui_ImplGlfw_NewFrame();
+        ImGui::NewFrame();
+        ImGui::SetNextWindowPos(ImVec2(10.0f, ImGui::GetIO().DisplaySize.y - 10.0f), ImGuiCond_Always, ImVec2(0.0f, 1.0f));
+        ImGui::Begin("Controles", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove);
+        ImGui::TextDisabled("TAB: liberar/prender o mouse");
+ // sa e spin so valem na horaa de soltar o slider (reiniciam o disco).
+              ImGui::SliderFloat("Massa", &uiMass, 0.5f, 3.0f, "%.3f", ImGuiSliderFlags_NoInput);
+        bool applyDisk = ImGui::IsItemDeactivatedAfterEdit();
+
+        ImGui::SliderFloat("Spin", &dimensionlessSpin, 0.0f, 0.99f, "%.3f", ImGuiSliderFlags_NoInput);
+        applyDisk |= ImGui::IsItemDeactivatedAfterEdit();
+
+        if (stellarStage == 2) ImGui::SliderInt("Particulas orbitais", &activeN, 0, N, "%d", ImGuiSliderFlags_NoInput);
+        else {
+            if (stellarStage == 1) ImGui::BeginDisabled();
+            ImGui::SliderInt("Particulas estelares (SPH 3D)", &stellarParticles, 16, 512, "%d", ImGuiSliderFlags_NoInput);
+            if (stellarStage == 1) ImGui::EndDisabled();
+            if(stellarStage==0){ ImGui::SliderScalar("Campo inicial (T)", ImGuiDataType_Double, &hydro.field, &minField, &maxField, "%.3g", ImGuiSliderFlags_NoInput); ImGui::SliderScalar("Turbulencia inicial", ImGuiDataType_Double, &hydro.turbulence, &minTurb, &maxTurb, "%.2f", ImGuiSliderFlags_NoInput); }
+        }
+        ImGui::SliderInt("Poeira", &activeDust, 0, DUST_COUNT, "%d", ImGuiSliderFlags_NoInput);
+        ImGui::SliderFloat("Velocidade", &timeScale, 0.0f, 3.0f, "%.3f", ImGuiSliderFlags_NoInput);
+        ImGui::SliderFloat("Bloom", &bloomStrength, 0.0f, 3.0f, "%.3f", ImGuiSliderFlags_NoInput);
+        ImGui::Separator();
+        ImGui::Text("Evolucao estelar");
+        const char* stages[] = {"Estrela", "Supernova", "Buraco negro", "Ana branca", "Estrela de neutrons", "Colapso gravitacional", "Formacao da estrela de neutrons", "Nebulosa", "Protoestrela", "Gigante vermelha", "Supergigante", "Nebulosa planetaria"};
+        ImGui::Text("Estado: %s", stages[stellarStage]);
+        ImGui::Checkbox("Evolucao automatica", &autoLife);
+        if (stellarStage == 0 || stellarStage >= 7) {
+            float duration = stellarStage == 0 ? 30.0f : stellarStage == 7 ? 8.0f : stellarStage == 8 ? 8.0f : stellarStage == 11 ? 12.0f : 10.0f;
+            ImGui::ProgressBar(std::clamp(lifeAge/duration,0.0f,1.0f));
+            if (ImGui::Button("Avancar etapa")) lifeAge = duration;
+        }
+        if (stellarStage == 7) {
+            ImGui::SliderFloat("Massa inicial (Sol)", &stellarMass, 0.1f, 100.0f, "%.2f", ImGuiSliderFlags_NoInput);
+            ImGui::SliderFloat("Massa final do nucleo (Sol)", &coreMass, 0.1f, stellarMass, "%.2f", ImGuiSliderFlags_NoInput);
+            coreMass = std::min(coreMass,stellarMass);
+        }
+        if (stellarStage == 1 && supernova.active) {
+            ImGui::Text("Hidro: %.2f s | Energia nuclear: %.2e J", hydro.elapsed, hydro.nuclearEnergy);
+            ImGui::Text("Idade: %.1f dias | Ejecta: %.2f Sol", supernova.days, supernova.ejectaMass);
+            ImGui::Text("Luminosidade: %.2e W", supernova.luminosity);
+        }
+        if (stellarStage != 2) {
+            ImGui::Separator(); ImGui::Text("Composicao e plasma");
+            if (stellarStage == 1 || (stellarStage == 5 && collapseFromExplosion)) {
+                for(int i=0;i<Supernova::Count;++i){double m=0;for(const auto& c:hydro.cells)m+=hydro.dm*c.x[i]/StellarHydro::ms;ImGui::Text("%s: %.3f Sol",Supernova::names[i],m);}
+                double B=0,rho=0,T=0;for(const auto& c:hydro.cells){B+=c.B.norm();rho+=c.rho;T+=c.T;}double n=std::max(1.0,double(hydro.cells.size()));
+                ImGui::Text("Campo B medio: %.3e T | Densidade: %.3e kg/m3",B/n,rho/n);
+                ImGui::Text("Temperatura plasma: %.3e K",T/n);
+            } else if(stellarStage==4 || stellarStage==5 || stellarStage==6) {
+                ImGui::TextUnformatted("Materia nuclear densa; composicao nao resolvida.");
+            } else if(stellarStage==3) {
+                ImGui::TextUnformatted("Modelo aproximado: carbono e oxigenio; eletrons degenerados.");
+            } else {
+                ImGui::Text("H: %.3f Sol | He: %.3f Sol",stellarMass*.70f,stellarMass*.28f);
+                ImGui::Text("Metais: %.3f Sol (composicao inicial estimada)",stellarMass*.02f);
+                ImGui::Text("Temperatura superficial: %.0f K",stellarTemperature);
             }
         }
-        for (std::size_t i = 0; i < particles.size(); ++i) {
+        if (stellarStage == 6) ImGui::ProgressBar(std::clamp(neutronAge/5.0f,0.0f,1.0f));
+        if (stellarStage == 4 || stellarStage == 6) {
+            ImGui::Text("Raio final ilustrativo: 12 km");
+            ImGui::Text("Neutrinos: emissao inicial, invisivel em luz optica");
+            ImGui::Checkbox("Feixes de pulsar (falsa cor)", &pulsarBeams);
+            ImGui::SliderFloat("Rotacao visual (Hz)", &pulsarRate, 0.1f, 3.0f, "%.2f", ImGuiSliderFlags_NoInput);
+            ImGui::SliderFloat("Inclinacao magnetica (graus)", &pulsarTilt, 0.0f, 90.0f, "%.1f", ImGuiSliderFlags_NoInput);
+            ImGui::SliderFloat("Abertura do feixe (graus)", &pulsarOpening, 3.0f, 25.0f, "%.1f", ImGuiSliderFlags_NoInput);
+            ImGui::SliderFloat("Intensidade visual", &pulsarIntensity, 0.0f, 8.0f, "%.2f", ImGuiSliderFlags_NoInput);
+        }
+        if (stellarStage == 2) ImGui::Checkbox("Materia em acrecao (opcional)", &accretionDisk);
+        if (stellarStage == 5) ImGui::ProgressBar(std::clamp(collapseAge/6.0f,0.0f,1.0f));
+        if (stellarStage == 0) {
+            ImGui::SliderFloat("Massa estelar (Sol)", &stellarMass, 0.1f, 100.0f, "%.2f", ImGuiSliderFlags_NoInput);
+            ImGui::SliderFloat("Raio estelar (Sol)", &stellarRadius, 0.0000001f, 1000.0f, "%.8f", ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_NoInput);
+            ImGui::SliderFloat("Temperatura (K)", &stellarTemperature, 2000.0f, 50000.0f, "%.0f", ImGuiSliderFlags_NoInput);
+            ImGui::SliderFloat("Massa do nucleo (Sol)", &coreMass, 0.1f, stellarMass, "%.2f", ImGuiSliderFlags_NoInput);
+            coreMass = std::min(coreMass, stellarMass);
+            ImGui::Text("Raio Schwarzschild: %.3f km", 2.953f*stellarMass);
+            ImGui::Text("Luminosidade (Sol): %.3g", stellarRadius*stellarRadius*std::pow(stellarTemperature/5772.0f,4.0f));
+            if (ImGui::Button("Esgotar combustivel")) lifeAge = 30.0f;
+        }
+        if (ImGui::Button("Reiniciar estrela")) {
+            supernova.active = false; neutronAge = 0; pulsarBeams = true; pulsarPhase = 0.0f; stellarStage = 7; lifeAge = 0; collapseAge = 0; explosionAge = 0; fuelExhausted = false;
+            stellarMass = 15; stellarRadius = 6; stellarTemperature = 18000; coreMass = 1.8f;
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Demonstrar colapso") && stellarStage != 2 && stellarStage != 5) { beginCollapse(stellarStage == 1); uiMass = 1.0f; dimensionlessSpin = 0.0f; applyDisk = true; }
+        ImGui::End();
+        if (autoLife && (stellarStage == 0 || stellarStage >= 7)) lifeAge += deltaTime*timeScale;
+        if (stellarStage == 7 && lifeAge >= 8) { stellarStage=8; lifeAge=0; }
+        if (stellarStage == 8 && lifeAge >= 8) {
+            stellarStage=0; lifeAge=0;
+            stellarRadius=std::pow(stellarMass,0.7f);
+            stellarTemperature=std::clamp(5772.0f*std::pow(stellarMass,0.48f),2500.0f,50000.0f);
+        }
+        if (stellarStage == 0 && lifeAge >= 30) {
+            initialRadius=stellarRadius; initialTemperature=stellarTemperature;
+            stellarStage=stellarMass<8 ? 9 : 10; lifeAge=0;
+        }
+        if (stellarStage == 9 || stellarStage == 10) {
+            float q=std::clamp(lifeAge/10.0f,0.0f,1.0f); q=q*q*(3-2*q);
+            stellarRadius=initialRadius+( (stellarStage==9?100.0f:600.0f)-initialRadius)*q;
+            stellarTemperature=initialTemperature+(3500.0f-initialTemperature)*q;
+            if(lifeAge>=10) {
+                lifeAge=0;
+                if(stellarStage==9) stellarStage=11;
+                else { stellarStage=0; fuelExhausted=true; }
+            }
+        }
+        if(stellarStage==11 && lifeAge>=12) { stellarStage=3; lifeAge=0; }
+        // Colapso direto pelo limite de Schwarzschild (modelo sem rotacao).
+        if (stellarStage == 0 && stellarRadius*695700.0f <= 2.953f*stellarMass) {
+            beginCollapse(false);
+            uiMass = 1.0f; dimensionlessSpin = 0.0f; applyDisk = true;
+        } else if (stellarStage == 0 && fuelExhausted) {
+            fuelExhausted = false;
+            if (stellarMass < 8.0f) stellarStage = 3;
+            else {
+                remnantStage = coreMass >= 2.5f ? 2 : 4;
+                if (coreMass >= 5.0f) { beginCollapse(false); uiMass = 1.0f; dimensionlessSpin = 0.0f; applyDisk = true; }
+                else { stellarStage = 1; explosionAge = 0; supernova.start(stellarMass, coreMass); hydro.start(stellarParticles, stellarMass, coreMass, stellarRadius, true); }
+            }
+        }
+        if (stellarStage == 1) {
+            explosionAge += deltaTime*timeScale;
+            supernova.update(explosionAge*15.0);
+            hydro.advance(deltaTime*timeScale*86400.0);
+            if (!hydro.cells.empty()) {
+                for (int j=0;j<3;++j) {
+                    auto& z=supernova.zones[j]; z.fraction.fill(0); z.mass=0; z.velocity=z.temperature=z.density=0;
+                    int count=0;
+                    for (size_t k=0;k<hydro.cells.size();++k) {
+                        if (hydro.cells[k].zone!=j) continue;
+                        const auto& c=hydro.cells[k]; ++count; z.mass+=hydro.dm/StellarHydro::ms; z.velocity+=std::abs(c.v); z.temperature+=c.T; z.density+=c.rho;
+                        for(int q=0;q<Supernova::Count;++q) z.fraction[q]+=c.x[q];
+                    }
+                    if(count) { z.velocity/=count; z.temperature/=count; z.density/=count; for(auto& x:z.fraction)x/=count; double ye=0; for(int q=0;q<Supernova::Count;++q)ye+=z.fraction[q]*Supernova::charge[q]/Supernova::atomicMass[q]; z.electrons=z.density*ye/1.660539e-27; }
+                }
+            }
+            if (explosionAge >= 12.0f) {
+                stellarStage = remnantStage == 4 ? 6 : remnantStage;
+                neutronAge = 0.0f;
+                if (stellarStage == 2) { beginCollapse(true); uiMass = 1.0f; dimensionlessSpin = 0.0f; applyDisk = true; }
+            }
+        }
+        if (stellarStage == 6 || stellarStage == 4) {
+            neutronAge += deltaTime*timeScale;
+            pulsarPhase = std::fmod(pulsarPhase + 6.2831853f*pulsarRate*deltaTime*timeScale, 6.2831853f);
+            if (stellarStage == 6 && neutronAge >= 5.0f) stellarStage = 4;
+        }
+        if (stellarStage == 5) {
+            collapseAge += deltaTime * timeScale;
+            if (collapseAge >= 6.0f) stellarStage = 2;
+        }
+        if (applyDisk) {
+            hole = blackhole(uiMass, hole.getposition());
+            rebuildDisk();
+            glBindBuffer(GL_ARRAY_BUFFER, dustVBO);
+            glBufferSubData(GL_ARRAY_BUFFER, 0, static_cast<GLsizeiptr>(dustVertices.size() * sizeof(DustVertex)), dustVertices.data());
+            glDeleteTextures(1, &diskFluxTexture);
+            diskFluxTexture = createNovikovThorneFluxTexture(512, dimensionlessSpin, diskOuterRadius / hole.getMass());
+        }
+        const float schwarzschildRadius = hole.scharwazis();
+
+        dustSimulationTime += deltaTime * timeScale;
+        if (!menuMode) camera.processKeyboard(window, deltaTime);
+        for (int i = 0; i < activeN; ++i) {
+            particle& p = particles[i];
+            if (p.r > schwarzschildRadius)
+                p.update(deltaTime * 100.0f * timeScale, hole.getMass(), schwarzschildRadius);
+            if (p.r <= schwarzschildRadius || !std::isfinite(p.r))
+                p = spawndiskpaerticule(diskTiltDegrees, rng, hole.getMass());
+        }
+        for (std::size_t i = 0; i < static_cast<std::size_t>(activeN); ++i) {
             DustVertex& vertex = dustVertices[DUST_COUNT + i];
             vertex.fixedPosition = particles[i].getposition(hole.getposition());
             vertex.phi = particles[i].phi;
@@ -665,7 +894,7 @@ int main(int argc, char** argv) {
         const glm::vec3 diskTangent = glm::normalize(glm::vec3(0.0f, -std::sin(diskTiltRadians), std::cos(diskTiltRadians)));
         const glm::vec3 diskNormal = glm::normalize(glm::cross(diskRadial, diskTangent));
         const glm::mat4 diskView = glm::lookAt(diskNormal * 30.0f, glm::vec3(0.0f), diskTangent);
-        const glm::mat4 diskProjection = glm::ortho(-22.0f, 22.0f, -22.0f, 22.0f, 0.1f, 60.0f);
+        const glm::mat4 diskProjection = glm::ortho(-22.0f * hole.getMass(), 22.0f * hole.getMass(), -22.0f * hole.getMass(), 22.0f * hole.getMass(), 0.1f, 60.0f);
         glBindFramebuffer(GL_FRAMEBUFFER, diskDustFBO);
         glViewport(0, 0, diskDustMapSize, diskDustMapSize);
         glDisable(GL_DEPTH_TEST);
@@ -682,7 +911,8 @@ int main(int argc, char** argv) {
         glUniform3fv(glGetUniformLocation(dustShaderProgram, "diskTangent"), 1, glm::value_ptr(diskTangent));
         glUniform3fv(glGetUniformLocation(dustShaderProgram, "diskNormal"), 1, glm::value_ptr(diskNormal));
         glBindVertexArray(dustVAO);
-        glDrawArrays(GL_POINTS, 0, static_cast<GLsizei>(dustVertices.size()));
+        glDrawArrays(GL_POINTS, 0, activeDust);
+        glDrawArrays(GL_POINTS, DUST_COUNT, activeN);
         glBindVertexArray(0);
         glDepthMask(GL_TRUE);
         glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
@@ -719,6 +949,36 @@ int main(int argc, char** argv) {
 
         glDisable(GL_DEPTH_TEST);
         glUseProgram(quadShaderProgram);
+        const float displayRadius = stellarStage == 3 ? 0.8f : stellarStage == 4 ? 0.45f :
+            std::clamp(3.0f*std::pow(stellarRadius/6.0f,0.28f),0.25f,10.0f);
+        const float displayTemperature = stellarStage == 3 ? 12000.0f : stellarStage == 4 ? 50000.0f :
+            stellarStage == 1 ? std::max(4500.0f,30000.0f*std::exp(-explosionAge*0.16f)) : stellarTemperature;
+        const glm::vec3 color = stellarColor(displayTemperature);
+        glUniform1i(glGetUniformLocation(quadShaderProgram, "accretionDisk"), accretionDisk ? 1 : 0);
+        glUniform1f(glGetUniformLocation(quadShaderProgram, "collapseTemperature"), collapseTemperature);
+        glUniform1f(glGetUniformLocation(quadShaderProgram, "collapseProgress"), std::clamp(collapseAge/6.0f,0.0f,1.0f));
+        glUniform1f(glGetUniformLocation(quadShaderProgram, "collapseStartRadius"), collapseStartRadius);
+        glUniform1i(glGetUniformLocation(quadShaderProgram, "collapseFromExplosion"), collapseFromExplosion ? 1 : 0);
+        glUniform1i(glGetUniformLocation(quadShaderProgram, "stellarStage"), stellarStage);
+        glUniform1f(glGetUniformLocation(quadShaderProgram, "lifeAge"), lifeAge);
+        glUniform1f(glGetUniformLocation(quadShaderProgram, "neutronAge"), neutronAge);
+        glUniform1i(glGetUniformLocation(quadShaderProgram, "pulsarBeams"), pulsarBeams ? 1 : 0);
+        glUniform1f(glGetUniformLocation(quadShaderProgram, "pulsarPhase"), pulsarPhase);
+        glUniform1f(glGetUniformLocation(quadShaderProgram, "pulsarTilt"), glm::radians(pulsarTilt));
+        glUniform1f(glGetUniformLocation(quadShaderProgram, "pulsarOpening"), glm::radians(pulsarOpening));
+        glUniform1f(glGetUniformLocation(quadShaderProgram, "pulsarIntensity"), pulsarIntensity);
+        for(int i=0;i<3;++i) {
+            const auto& z=supernova.zones[i];
+            const std::string suffix="["+std::to_string(i)+"]";
+            const glm::vec3 zoneColor=stellarColor(static_cast<float>(std::clamp(z.temperature,2000.0,50000.0)));
+            glUniform3fv(glGetUniformLocation(quadShaderProgram,("ejectaColor"+suffix).c_str()),1,glm::value_ptr(zoneColor));
+            glUniform1f(glGetUniformLocation(quadShaderProgram,("ejectaSpeed"+suffix).c_str()),static_cast<float>(z.velocity/5000000.0));
+            glUniform1f(glGetUniformLocation(quadShaderProgram,("ejectaGlow"+suffix).c_str()),static_cast<float>(std::clamp(std::pow(z.temperature/6000.0,4.0)*z.mass/std::max(supernova.ejectaMass,.01),0.0,12.0)));
+        }
+        glUniform1f(glGetUniformLocation(quadShaderProgram, "stellarRadius"), displayRadius);
+        glUniform1f(glGetUniformLocation(quadShaderProgram, "stellarAge"), explosionAge);
+        glUniform1f(glGetUniformLocation(quadShaderProgram, "stellarTime"), dustSimulationTime);
+        glUniform3fv(glGetUniformLocation(quadShaderProgram, "stellarColor"), 1, glm::value_ptr(color));
         glUniform1f(glGetUniformLocation(quadShaderProgram, "blackHoleMass"), hole.getMass());
         glUniform1f(glGetUniformLocation(quadShaderProgram, "spinParameter"), kerrSpin);
         glUniform1f(glGetUniformLocation(quadShaderProgram, "iscoRadius"), diskInnerRadius);
@@ -776,7 +1036,7 @@ int main(int argc, char** argv) {
         glUseProgram(bloomCompositeProgram);
         glUniform1i(glGetUniformLocation(bloomCompositeProgram, "scene"), 0);
         glUniform1i(glGetUniformLocation(bloomCompositeProgram, "bloom"), 1);
-        glUniform1f(glGetUniformLocation(bloomCompositeProgram, "bloomStrength"), 1.25f);
+        glUniform1f(glGetUniformLocation(bloomCompositeProgram, "bloomStrength"), bloomStrength);
         glActiveTexture(GL_TEXTURE0);
         glBindTexture(GL_TEXTURE_2D, sceneTexture);
         glActiveTexture(GL_TEXTURE1);
@@ -786,6 +1046,8 @@ int main(int argc, char** argv) {
         glBindVertexArray(0);
         glEnable(GL_DEPTH_TEST);
         glEnable(GL_BLEND);
+        ImGui::Render();
+        ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
         glfwSwapBuffers(window);
     }
     glDeleteProgram(quadShaderProgram);
@@ -803,6 +1065,9 @@ int main(int argc, char** argv) {
     glDeleteTextures(1, &diskFluxTexture);
     glDeleteRenderbuffers(1, &sceneRBO);
     glDeleteTextures(1, &hdrTexture);
+    ImGui_ImplOpenGL3_Shutdown();
+    ImGui_ImplGlfw_Shutdown();
+    ImGui::DestroyContext();
     glfwDestroyWindow(window);
     glfwTerminate();
     return 0;

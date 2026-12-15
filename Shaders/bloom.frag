@@ -11,7 +11,9 @@ void main() {
     if (mode == 0) {
         vec3 color = texture(image, TexCoords).rgb;
         float brightness = max(max(color.r, color.g), color.b);
-        float contribution = max(brightness - threshold, 0.0) / max(brightness, 0.0001);
+        float knee=max(threshold*0.5,0.001);
+        float soft=clamp(brightness-threshold+knee,0.0,2.0*knee);
+        float contribution=max(brightness-threshold,soft*soft/(4.0*knee))/max(brightness,0.0001);
         FragColor = vec4(color * contribution, 1.0);
         return;
     }
